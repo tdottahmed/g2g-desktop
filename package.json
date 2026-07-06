@@ -1,14 +1,13 @@
 {
-  "name": "g2g-automation-desktop",
-  "version": "1.0.3",
+  "name": "g2g-automation",
+  "version": "1.0.4",
   "description": "G2G.com offer automation — Windows desktop app",
   "main": "src/main/index.js",
   "scripts": {
     "start": "electron .",
-    "icon": "node scripts/build-icon.js",
-    "build": "node scripts/build-icon.js && electron-builder",
-    "build:win": "node scripts/build-icon.js && electron-builder --win",
-    "build:dir": "node scripts/build-icon.js && electron-builder --dir",
+    "build": "electron-builder",
+    "build:win": "electron-builder --win",
+    "build:dir": "electron-builder --dir",
     "install:browsers": "npx playwright install chromium"
   },
   "dependencies": {
