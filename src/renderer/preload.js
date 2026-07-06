@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     runnerStop:            ()                   => ipcRenderer.invoke('runner:stop'),
     runnerStatus:          ()                   => ipcRenderer.invoke('runner:status'),
 
+    // Manual login: open a visible browser for one account
+    g2gLogin: (email) => ipcRenderer.invoke('g2g:login', email),
+
     // Deleter: delete only non-permanent offers (fetches list from API)
     deleterStartNonPermanent: (userId, email)  => ipcRenderer.invoke('deleter:start-non-permanent', { userId, email }),
     accountsFetch:           ()               => ipcRenderer.invoke('accounts:fetch'),

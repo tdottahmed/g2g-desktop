@@ -41,6 +41,7 @@ const btnRun           = document.getElementById('btn-run');
 const btnWatch         = document.getElementById('btn-watch');
 const btnStop          = document.getElementById('btn-stop');
 const btnRunAccount    = document.getElementById('btn-run-account');
+const btnG2gLogin      = document.getElementById('btn-g2g-login');
 const btnDeleteNonPerm = document.getElementById('btn-delete-non-perm');
 const btnClear         = document.getElementById('btn-clear');
 const btnTest          = document.getElementById('btn-test');
@@ -108,6 +109,7 @@ function applyStatus(status) {
     btnRun.disabled           = busy;
     btnRunAccount.disabled    = busy;
     btnWatch.disabled         = busy && !watchMode; // allow Stop Watch click
+    btnG2gLogin.disabled      = busy;
     btnDeleteNonPerm.disabled = busy;
     btnStop.disabled          = !busy;
 
@@ -192,6 +194,7 @@ btnStop.addEventListener('click', async () => {
 });
 
 btnRunAccount.addEventListener('click',    () => openAccountModal('run-for-account'));
+btnG2gLogin.addEventListener('click',      () => openAccountModal('login'));
 btnDeleteNonPerm.addEventListener('click', () => openAccountModal('delete-non-permanent'));
 
 btnClear.addEventListener('click', () => {
@@ -253,6 +256,18 @@ const MODAL_CONFIGS = {
         warnIcon:     'ℹ️',
         warning:      'Only pending templates assigned to the selected account will be posted. Other accounts are not affected.',
         confirmText:  '▶ Run Now',
+        confirmClass: 'btn primary',
+        metaLabel: (a) => {
+            const t = a.total_templates_count ?? 0;
+            return t > 0 ? `${t} template${t !== 1 ? 's' : ''}` : 'No templates';
+        },
+    },
+    'login': {
+        titleIcon:    '🔑',
+        title:        'Open Login Browser',
+        warnIcon:     'ℹ️',
+        warning:      'Opens a visible browser window for the selected account. If the saved session has expired, log in manually in the browser — it stays open until you click Stop or close the window yourself.',
+        confirmText:  '🔑 Open Browser',
         confirmClass: 'btn primary',
         metaLabel: (a) => {
             const t = a.total_templates_count ?? 0;
@@ -414,6 +429,13 @@ modalConfirm.addEventListener('click', async () => {
             appendLog('[app] ❌ Could not start runner — a process may already be running.');
         } else {
             appendLog(`[app] ▶ Running pending templates for ${selectedEmail}…`);
+        }
+    } else if (currentModalMode === 'login') {
+        const { success } = await api.g2gLogin(selectedEmail);
+        if (!success) {
+            appendLog('[app] ❌ Could not open login browser — a process may already be running.');
+        } else {
+            appendLog(`[app] 🔑 Opening login browser for ${selectedEmail}…`);
         }
     } else {
         const { success } = await api.deleterStartNonPermanent(selectedUserId, selectedEmail);

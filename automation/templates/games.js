@@ -21,6 +21,7 @@ export const GAME_BRANDS = {
     hay_day:            'Hay Day (Global)',
     mobile_legends:     'Mobile Legends',
     call_of_duty_mobile: 'Call of Duty Mobile',
+    pubg_mobile:        'PUBG Mobile',
 };
 
 export const GAME_FIELD_SPECS = {
@@ -56,5 +57,10 @@ export const GAME_FIELD_SPECS = {
     call_of_duty_mobile: [
         { key: 'platform', label: 'Platform', type: 'dropdown' },
         { key: 'rank',     label: 'Rank',     type: 'dropdown' },
+    ],
+    pubg_mobile: [
+        { key: 'rank',          label: 'Rank',          type: 'dropdown' },
+        { key: 'mythic_skins',  label: 'Mythic Skins',  type: 'dropdown' },
+        { key: 'lab_weapons',   label: 'Lab Weapons',   type: 'dropdown' },
     ],
 };

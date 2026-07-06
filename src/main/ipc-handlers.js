@@ -118,6 +118,15 @@ function registerIpcHandlers(getWindow) {
 
     ipcMain.handle('runner:status', () => runnerManager.getStatus());
 
+    // ── Manual login: open a visible browser for one account ─────────────────
+
+    ipcMain.handle('g2g:login', (_e, email) => {
+        if (!email) return { success: false, error: 'email is required.' };
+        const cfg = configStore.getAll();
+        const ok  = runnerManager.start('login.js', [`--email=${email}`], cfg);
+        return { success: ok };
+    });
+
     // ── Runner: delete non-permanent offers via API list ─────────────────────
 
     ipcMain.handle('deleter:start-non-permanent', (_e, { userId, email }) => {
