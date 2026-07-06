@@ -54,9 +54,10 @@ export async function fetchPending(accountId = null) {
  * Report a successful posting for one template.
  * @param {number} templateId
  * @param {object} details
+ * @param {number|string|null} userAccountId — which account's queue slot to clear
  */
-export async function reportSuccess(templateId, details = {}) {
-    return request("POST", `/automation/${templateId}/success`, { details });
+export async function reportSuccess(templateId, details = {}, userAccountId = null) {
+    return request("POST", `/automation/${templateId}/success`, { details, user_account_id: userAccountId });
 }
 
 /**
@@ -64,9 +65,10 @@ export async function reportSuccess(templateId, details = {}) {
  * @param {number} templateId
  * @param {string} error
  * @param {object} details
+ * @param {number|string|null} userAccountId
  */
-export async function reportFailed(templateId, error, details = {}) {
-    return request("POST", `/automation/${templateId}/failed`, { error, details });
+export async function reportFailed(templateId, error, details = {}, userAccountId = null) {
+    return request("POST", `/automation/${templateId}/failed`, { error, details, user_account_id: userAccountId });
 }
 
 /**

@@ -240,7 +240,7 @@ async function fillMediaGallery(page, medias = []) {
                 const addBtn = section.locator("button:has-text('Add media')").first();
                 if ((await addBtn.count()) > 0) {
                     await addBtn.click();
-                    await page.waitForTimeout(500);
+                    await page.waitForTimeout(900);
                 }
             }
 
@@ -252,6 +252,10 @@ async function fillMediaGallery(page, medias = []) {
                 console.log(`📋 Media title: ${title}`);
             }
 
+            // Give the SPA time to register the title paste before moving to the
+            // link field — pasting too fast back-to-back sometimes drops one of them.
+            await page.waitForTimeout(700);
+
             const linkInput = section.locator('input[placeholder="https://"]').nth(i);
             if ((await linkInput.count()) > 0) {
                 await linkInput.fill("");
@@ -260,7 +264,7 @@ async function fillMediaGallery(page, medias = []) {
                 console.log(`📋 Media link: ${Link}`);
             }
 
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(700);
         }
         return true;
     } catch (error) {

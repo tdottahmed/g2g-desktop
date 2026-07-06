@@ -147,7 +147,7 @@ function runDeleteAll() {
 // ─── Per-user processing ──────────────────────────────────────────────────────
 
 async function processUserGroup(userGroup) {
-    const { email, password, templates } = userGroup;
+    const { user_id: userId, email, password, templates } = userGroup;
     const emailPrefix = email.split("@")[0];
     const cookieFile  = path.join(COOKIES_DIR, `${emailPrefix}.json`);
 
@@ -172,7 +172,9 @@ async function processUserGroup(userGroup) {
             }
             throw err;
         });
-        context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+        // viewport: null lets the page fill the actual (maximized) window instead
+        // of being letterboxed into a fixed size.
+        context = await browser.newContext({ viewport: null });
         page    = await context.newPage();
 
         // ── Auth ──
@@ -186,7 +188,7 @@ async function processUserGroup(userGroup) {
         if (!loggedIn) {
             console.error(`❌ Authentication failed for ${email}. Skipping all templates.`);
             for (const t of templates) {
-                await reportFailed(t.template_id, "Authentication failed", { email }).catch(() => {});
+                await reportFailed(t.template_id, "Authentication failed", { email }, userId).catch(() => {});
             }
             return;
         }
@@ -204,7 +206,7 @@ async function processUserGroup(userGroup) {
                 for (const t of gameTemplates) {
                     await reportFailed(t.template_id, `Navigation failed for game: ${game}`, {
                         game,
-                    }).catch(() => {});
+                    }, userId).catch(() => {});
                 }
                 continue; // Try next game
             }
@@ -213,7 +215,7 @@ async function processUserGroup(userGroup) {
             if (!continueSuccess) {
                 console.error(`❌ Failed to click Continue for ${game}`);
                 for (const t of gameTemplates) {
-                    await reportFailed(t.template_id, "Failed to click Continue button").catch(() => {});
+                    await reportFailed(t.template_id, "Failed to click Continue button", {}, userId).catch(() => {});
                 }
                 continue;
             }
@@ -234,7 +236,7 @@ async function processUserGroup(userGroup) {
                         if (!ok) {
                             await reportFailed(template.template_id, "submitFormAndAddNew failed", {
                                 template_title: template.Title,
-                            });
+                            }, userId);
                             console.log("⚠️  Stopping this game's session after submit failure");
                             break;
                         }
@@ -249,7 +251,7 @@ async function processUserGroup(userGroup) {
                         game,
                         elapsed_seconds: elapsed,
                         runner_host: process.env.HOSTNAME ?? "local",
-                    });
+                    }, userId);
                     console.log(`   ✅ Success: template ${template.template_id} (${elapsed}s)`);
                 } catch (error) {
                     console.error(`   ❌ Template ${template.template_id} failed:`, error.message);
@@ -257,7 +259,7 @@ async function processUserGroup(userGroup) {
                         template_title: template.Title,
                         game,
                         stack: error.stack,
-                    }).catch(() => {});
+                    }, userId).catch(() => {});
                     console.log("⚠️  Stopping this game's session after unexpected error");
                     break;
                 }

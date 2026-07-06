@@ -100,7 +100,9 @@ async function main() {
         throw err;
     });
 
-    const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    // viewport: null lets the page fill the actual (maximized) window instead
+    // of being letterboxed into a fixed size.
+    const context = await browser.newContext({ viewport: null });
     const page    = await context.newPage();
 
     try {
@@ -601,7 +603,7 @@ async function runApiUserDelete(user) {
             throw err;
         });
 
-        const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+        const context = await browser.newContext({ viewport: null });
         const page    = await context.newPage();
 
         const loggedIn = await ensureLoggedIn(page, context, {
