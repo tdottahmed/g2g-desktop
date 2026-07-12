@@ -35,6 +35,7 @@ function buildEnv(config) {
         HEADLESS:               config.HEADLESS ? 'true' : 'false',
         SLOW_MO:                String(config.SLOW_MO ?? 120),
         WATCH_INTERVAL_SECONDS: String(config.WATCH_INTERVAL_SECONDS ?? 60),
+        POST_INTERVAL_SECONDS:  String(config.POST_INTERVAL_SECONDS ?? 5),
         G2G_BASE_URL:           config.G2G_BASE_URL || 'https://www.g2g.com',
     };
 

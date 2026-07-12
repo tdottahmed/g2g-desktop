@@ -6,6 +6,7 @@ const schema = {
     HEADLESS: { type: 'boolean', default: false },
     SLOW_MO: { type: 'number', default: 120 },
     WATCH_INTERVAL_SECONDS: { type: 'number', default: 60 },
+    POST_INTERVAL_SECONDS: { type: 'number', default: 5 },
     G2G_BASE_URL: { type: 'string', default: 'https://www.g2g.com' },
     startWithWindows: { type: 'boolean', default: false },
     configured: { type: 'boolean', default: false },

@@ -6,6 +6,7 @@ const elApiUrl         = document.getElementById('api-url');
 const elApiKey         = document.getElementById('api-key');
 const elSlowMo         = document.getElementById('slow-mo');
 const elInterval       = document.getElementById('watch-interval');
+const elPostInterval   = document.getElementById('post-interval');
 const elHeadless       = document.getElementById('headless');
 const elStartWin       = document.getElementById('start-with-windows');
 const elTestResult     = document.getElementById('test-result');
@@ -35,7 +36,7 @@ function markClean() {
     elUnsavedDot.classList.remove('visible');
 }
 
-[elApiUrl, elApiKey, elSlowMo, elInterval].forEach((el) =>
+[elApiUrl, elApiKey, elSlowMo, elInterval, elPostInterval].forEach((el) =>
     el.addEventListener('input', markDirty)
 );
 [elHeadless, elStartWin].forEach((el) =>
@@ -73,11 +74,15 @@ function validate() {
 // ── Collect form values ───────────────────────────────────────────────────────
 
 function collectForm() {
+    // 0 is a valid posting interval (post back-to-back), so `|| default` won't do.
+    const postInterval = parseInt(elPostInterval.value, 10);
+
     return {
         LARAVEL_API_URL:        elApiUrl.value.trim(),
         API_KEY:                elApiKey.value.trim(),
         SLOW_MO:                parseInt(elSlowMo.value, 10) || 120,
         WATCH_INTERVAL_SECONDS: parseInt(elInterval.value, 10) || 60,
+        POST_INTERVAL_SECONDS:  Number.isInteger(postInterval) && postInterval >= 0 ? postInterval : 5,
         HEADLESS:               elHeadless.checked,
         startWithWindows:       elStartWin.checked,
     };
@@ -139,6 +144,7 @@ elBtnCheckUpdate.addEventListener('click', async () => {
     elApiKey.value   = cfg.API_KEY || '';
     elSlowMo.value   = cfg.SLOW_MO ?? 120;
     elInterval.value = cfg.WATCH_INTERVAL_SECONDS ?? 60;
+    elPostInterval.value = cfg.POST_INTERVAL_SECONDS ?? 5;
     elHeadless.checked  = Boolean(cfg.HEADLESS);
     elStartWin.checked  = Boolean(cfg.startWithWindows);
 

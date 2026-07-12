@@ -33,6 +33,9 @@ const BASE_URL      = process.env.G2G_BASE_URL ?? "https://www.g2g.com";
 const COOKIES_DIR   = path.resolve(process.env.COOKIES_DIR ?? path.join(__dirname, "cookies"));
 mkdirSync(COOKIES_DIR, { recursive: true });
 const WATCH_INTERVAL = parseInt(process.env.WATCH_INTERVAL_SECONDS ?? "60", 10);
+// Pause between each offer posting. 0 = post back-to-back; unset/blank falls back to 5.
+const postIntervalRaw = parseInt(process.env.POST_INTERVAL_SECONDS ?? "", 10);
+const POST_INTERVAL   = Number.isFinite(postIntervalRaw) && postIntervalRaw >= 0 ? postIntervalRaw : 5;
 
 const args          = process.argv.slice(2);
 const MODE          = args.includes("--watch")  ? "watch"
@@ -50,6 +53,7 @@ async function main() {
     console.log(`   API URL   : ${process.env.LARAVEL_API_URL}`);
     console.log(`   Cookies   : ${COOKIES_DIR}`);
     console.log(`   Headless  : ${HEADLESS}`);
+    console.log(`   Post gap  : ${POST_INTERVAL}s between offers`);
 
     if (MODE === "status") {
         await checkStatus();
@@ -174,7 +178,11 @@ async function processUserGroup(userGroup) {
         });
         // viewport: null lets the page fill the actual (maximized) window instead
         // of being letterboxed into a fixed size.
-        context = await browser.newContext({ viewport: null });
+        // clipboard perms are required by the media-gallery paste fallback.
+        context = await browser.newContext({
+            viewport: null,
+            permissions: ["clipboard-read", "clipboard-write"],
+        });
         page    = await context.newPage();
 
         // ── Auth ──
@@ -223,6 +231,11 @@ async function processUserGroup(userGroup) {
             for (let i = 0; i < gameTemplates.length; i++) {
                 const template = gameTemplates[i];
                 const isLast   = i === gameTemplates.length - 1;
+
+                if (i > 0 && POST_INTERVAL > 0) {
+                    console.log(`   ⏸️  Waiting ${POST_INTERVAL}s before next offer...`);
+                    await delay(POST_INTERVAL * 1000);
+                }
 
                 console.log(`\n   🔄 [${i + 1}/${gameTemplates.length}] ${template.Title}`);
 

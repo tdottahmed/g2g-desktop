@@ -224,51 +224,148 @@ async function fillPricingSection(page, price, minQuantity) {
 async function fillMediaGallery(page, medias = []) {
     if (!medias.length) return;
 
+    const section = page
+        .locator(".g-cu-form-card__section:has-text('Media gallery')")
+        .first();
+    if ((await section.count()) === 0) {
+        console.log("❌ Media gallery section not found");
+        return false;
+    }
+
+    let filled = 0;
+
+    for (let i = 0; i < medias.length; i++) {
+        const { title, Link } = medias[i];
+
+        // Each row is isolated: one bad row must not abort the rest of the gallery.
+        try {
+            if (i > 0 && !(await addMediaRow(page, section, i))) {
+                console.log(`⚠️  Stopping media fill at #${i + 1} — no new row appeared`);
+                break;
+            }
+
+            const okTitle = await setMediaField(
+                page,
+                section.locator('input[placeholder="Media title"]').nth(i),
+                title,
+                `Media #${i + 1} title`
+            );
+            await page.waitForTimeout(400);
+
+            const okLink = await setMediaField(
+                page,
+                section.locator('input[placeholder="https://"]').nth(i),
+                Link,
+                `Media #${i + 1} link`
+            );
+            await page.waitForTimeout(400);
+
+            if (okTitle && okLink) filled++;
+        } catch (error) {
+            console.error(`❌ Media #${i + 1} failed:`, error.message);
+        }
+    }
+
+    console.log(`🖼️  Media gallery: ${filled}/${medias.length} row(s) filled`);
+    return filled === medias.length;
+}
+
+/**
+ * Click "Add media" and wait for the new row to actually render.
+ * g2g disables the button while the current row is still validating, so we wait
+ * for it to become enabled rather than letting click() block on actionability.
+ */
+async function addMediaRow(page, section, index) {
+    const rows      = section.locator('input[placeholder="Media title"]');
+    const before    = await rows.count();
+    const addBtnAll = section.locator("button:visible").filter({ hasText: /add (more )?media/i });
+
+    if ((await addBtnAll.count()) === 0) {
+        console.log(`❌ "Add media" button not found (row ${index + 1})`);
+        return false;
+    }
+
+    const addBtn = addBtnAll.last();
+    await addBtn.scrollIntoViewIfNeeded().catch(() => {});
+
+    // Poll for enabled instead of blocking inside click()'s 30s actionability wait.
+    const deadline = Date.now() + 15000;
+    let enabled = await addBtn.isEnabled().catch(() => false);
+    while (!enabled && Date.now() < deadline) {
+        await page.waitForTimeout(500);
+        enabled = await addBtn.isEnabled().catch(() => false);
+    }
+    if (!enabled) {
+        console.log(`❌ "Add media" stayed disabled for 15s — row ${index} is probably invalid/empty`);
+        return false;
+    }
+
     try {
-        const section = page
-            .locator(".g-cu-form-card__section:has-text('Media gallery')")
-            .first();
-        if ((await section.count()) === 0) {
-            console.log("❌ Media gallery section not found");
+        await addBtn.click({ timeout: 10000 });
+    } catch {
+        console.log('⚠️  "Add media" normal click failed — retrying with force');
+        await addBtn.click({ force: true, timeout: 10000 }).catch(() => {});
+    }
+
+    // Wait for the row to exist rather than guessing with a fixed sleep.
+    const rowDeadline = Date.now() + 8000;
+    while (Date.now() < rowDeadline) {
+        if ((await rows.count()) > before) {
+            console.log(`➕ Added media row #${index + 1}`);
+            return true;
+        }
+        await page.waitForTimeout(300);
+    }
+    return false;
+}
+
+/**
+ * Set one media input and confirm the value actually landed.
+ * fill() alone can be dropped by the Vue/Quasar model, and a bare Ctrl+V can miss
+ * if focus moved — so we fill, verify, and fall back to a real paste.
+ */
+async function setMediaField(page, input, value, label) {
+    if (value === undefined || value === null || value === "") {
+        console.log(`⏭  Skipping ${label} (no value)`);
+        return false;
+    }
+
+    const wanted = String(value).trim();
+
+    if ((await input.count()) === 0) {
+        console.log(`❌ ${label}: input not found`);
+        return false;
+    }
+
+    try {
+        await input.scrollIntoViewIfNeeded().catch(() => {});
+        await input.click({ timeout: 10000 });
+        await input.fill("");
+        await input.fill(wanted);
+
+        let actual = (await input.inputValue()).trim();
+
+        if (actual !== wanted) {
+            console.log(`⚠️  ${label}: fill() did not stick — retrying via clipboard paste`);
+            await input.click({ timeout: 10000 });
+            await pasteText(page, wanted);
+            await page.waitForTimeout(400);
+            actual = (await input.inputValue()).trim();
+        }
+
+        // Blur so Quasar runs its validation and enables the next "Add media".
+        await input.evaluate((el) => el.blur()).catch(() => {});
+        await page.waitForTimeout(200);
+
+        if (actual !== wanted) {
+            console.log(`❌ ${label}: value mismatch — expected "${wanted}", got "${actual}"`);
             return false;
         }
 
-        for (let i = 0; i < medias.length; i++) {
-            const { title, Link } = medias[i];
-
-            if (i > 0) {
-                const addBtn = section.locator("button:has-text('Add media')").first();
-                if ((await addBtn.count()) > 0) {
-                    await addBtn.click();
-                    await page.waitForTimeout(900);
-                }
-            }
-
-            const titleInput = section.locator('input[placeholder="Media title"]').nth(i);
-            if ((await titleInput.count()) > 0) {
-                await titleInput.fill("");
-                await titleInput.click();
-                await pasteText(page, title);
-                console.log(`📋 Media title: ${title}`);
-            }
-
-            // Give the SPA time to register the title paste before moving to the
-            // link field — pasting too fast back-to-back sometimes drops one of them.
-            await page.waitForTimeout(700);
-
-            const linkInput = section.locator('input[placeholder="https://"]').nth(i);
-            if ((await linkInput.count()) > 0) {
-                await linkInput.fill("");
-                await linkInput.click();
-                await pasteText(page, Link);
-                console.log(`📋 Media link: ${Link}`);
-            }
-
-            await page.waitForTimeout(700);
-        }
+        console.log(`✅ ${label}: ${wanted}`);
         return true;
     } catch (error) {
-        console.error("❌ Failed to fill media gallery:", error.message);
+        console.log(`❌ ${label}: ${error.message.split("\n")[0]}`);
         return false;
     }
 }
