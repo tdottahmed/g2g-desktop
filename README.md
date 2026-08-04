@@ -256,10 +256,14 @@ g2g-automation-desktop/
 │   ├── package.json            # { "type": "module" } — ESM
 │   ├── runner.js               # Main entry point (API-driven)
 │   ├── delete-offers.js        # Delete all offers entry point
+│   ├── delete-specific-offers.js  # Delete offers by title
 │   ├── api-client.js           # Laravel API client
 │   └── utils/
 │       ├── auth.js
+│       ├── browser.js          # Shared launcher (viewport + auth) for every script
 │       ├── form-filler.js
+│       ├── g-select.js         # Driver for g2g's dropdown widget
+│       ├── offers-list.js      # Manage offer page: filters, rows, deletion
 │       ├── sell.js
 │       └── index.js
 ├── scripts/
@@ -308,14 +312,37 @@ node runner.js --status     # connectivity/auth check only
 | `SLOW_MO` | Milliseconds between Playwright actions |
 | `WATCH_INTERVAL_SECONDS` | Polling interval for `--watch` mode |
 | `COOKIES_DIR` | Directory for per-account cookie files |
+| `PAGE_SETTLE_SECONDS` | Pause after the session is restored before the first navigation (default `5`). Raise it if g2g shows the login page on a valid session |
 | `PLAYWRIGHT_BROWSERS_PATH` | Where Chromium is installed |
 
 ### `delete-offers.js`
 
+Deletes live offers. The Manage offer page is always filtered to the
+**Gaming / Game Accounts** service first, so offers in other services are never
+touched. Add `--game` to also apply the brand filter.
+
 ```bash
-node delete-offers.js --api         # delete via API-driven mode
-node delete-offers.js --api --watch # delete continuously
+node delete-offers.js --api                        # delete via API-driven mode
+node delete-offers.js --api --watch                # delete continuously
+node delete-offers.js <email>                      # every game account offer
+node delete-offers.js <email> --game=clash_of_clans
+node delete-offers.js <email> --game=clash_of_clans,pubg_mobile --dry-run
 ```
+
+### `delete-specific-offers.js`
+
+Deletes offers whose titles match the given targets, with the same service and
+brand filters.
+
+```bash
+node delete-specific-offers.js <email> "<title>" [<price>]
+node delete-specific-offers.js <email> --file offers.json --game=pubg_mobile
+node delete-specific-offers.js --api --user-id=<id> <email> [--game=<slug>]
+```
+
+Games: `clash_of_clans`, `brawl_stars`, `clash_royale`, `hay_day`,
+`mobile_legends`, `call_of_duty_mobile`, `pubg_mobile`. Add `--dry-run` to any
+command to list what would be deleted without deleting it.
 
 ### Cookie files
 

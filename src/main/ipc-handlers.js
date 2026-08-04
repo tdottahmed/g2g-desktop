@@ -129,10 +129,12 @@ function registerIpcHandlers(getWindow) {
 
     // ── Runner: delete non-permanent offers via API list ─────────────────────
 
-    ipcMain.handle('deleter:start-non-permanent', (_e, { userId, email }) => {
+    ipcMain.handle('deleter:start-non-permanent', (_e, { userId, email, game }) => {
         if (!userId || !email) return { success: false, error: 'userId and email are required.' };
         const cfg  = configStore.getAll();
         const args = ['--api', `--user-id=${userId}`, email];
+        // Optional: restrict the sweep to one game's brand filter.
+        if (game) args.push(`--game=${Array.isArray(game) ? game.join(',') : game}`);
         const ok   = runnerManager.start('delete-specific-offers.js', args, cfg);
         return { success: ok };
     });

@@ -24,6 +24,29 @@ export const GAME_BRANDS = {
     pubg_mobile:        'PUBG Mobile',
 };
 
+/**
+ * g2g category id for the "Gaming ▸ Game Accounts" service.
+ * Used as ?cat_id= on /offers/list so the Manage offer page is always filtered
+ * to game accounts — the same filter the UI applies when you pick the service.
+ */
+export const GAME_ACCOUNTS_CAT_ID = '4a5ede9e-be38-4ca2-b3a9-253cc8274ebe';
+
+/**
+ * g2g brand ids, used as ?brand_id= on /offers/list to filter by game without
+ * touching the dropdown. Read off the /offers/create URL after picking each
+ * brand on the sell page — re-resolve the same way if g2g ever renumbers them.
+ * Games missing here still work: the brand is picked through the UI instead.
+ */
+export const GAME_BRAND_IDS = {
+    clash_of_clans:      'lgc_game_19955',
+    brawl_stars:         'lgc_game_24333',
+    clash_royale:        'lgc_game_23420',
+    hay_day:             'lgc_game_20347',
+    mobile_legends:      'lgc_game_23957',
+    call_of_duty_mobile: 'lgc_game_26644',
+    pubg_mobile:         'lgc_game_24937',
+};
+
 export const GAME_FIELD_SPECS = {
     clash_of_clans: [
         { key: 'th_level',       label: 'Town Hall Level', type: 'dropdown' },

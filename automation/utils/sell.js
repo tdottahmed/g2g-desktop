@@ -1,5 +1,6 @@
 import { humanDelay } from "./index.js";
 import { GAME_BRANDS } from "../templates/games.js";
+import { pick, readLabel } from "./g-select.js";
 
 // ─── "Type of service" selection (new g2g UI, 2026-08) ───────────────────────
 // The sell page now opens with two cards ("Digital Products" / "Rent Time
@@ -8,10 +9,6 @@ import { GAME_BRANDS } from "../templates/games.js";
 // #brand-list ("Select brand") field appear.
 const SERVICE_CATEGORY = "Digital Products";
 const SERVICE_PATH = ["Gaming", "Game Accounts"];
-
-// The dropdown panel renders inside #service-list, not as a detached menu, so
-// everything is scoped to that id — #brand-list uses the very same classes.
-const SERVICE_PANEL = "#service-list .g-shadow.q-card";
 
 export async function navigateToSellOffers(page) {
     try {
@@ -100,35 +97,20 @@ export async function selectServiceType(page, opts = {}) {
         const serviceButton = page.locator("#service-list button").first();
         await serviceButton.waitFor({ state: "visible", timeout: 10000 });
 
-        const currentValue = await readButtonLabel(serviceButton);
+        const currentValue = await readLabel(serviceButton);
         if (currentValue.toLowerCase() === expected.toLowerCase()) {
             console.log(`✅ Service already set to '${expected}'`);
             return true;
         }
 
-        await serviceButton.click();
-        await page.waitForSelector(SERVICE_PANEL, { timeout: 10000 });
-        await page.waitForTimeout(500);
-
         // ── Step 3: walk the drill-down levels ───────────────────────────────
-        for (const label of path) {
-            const clicked = await clickServiceRow(page, label);
-            if (!clicked) {
-                console.log(`❌ Could not find service option: ${label}`);
-                await page.keyboard.press("Escape").catch(() => {});
-                return false;
-            }
-            console.log(`   ↳ ${label}`);
-            await page.waitForTimeout(800);
+        if (!(await pick(page, serviceButton, path))) {
+            console.log(`❌ Could not walk the service path: ${expected}`);
+            return false;
         }
-
-        // The panel closes once a leaf row is picked.
-        await page
-            .waitForSelector(SERVICE_PANEL, { state: "detached", timeout: 5000 })
-            .catch(() => {});
         await page.waitForTimeout(1000);
 
-        const finalValue = await readButtonLabel(serviceButton);
+        const finalValue = await readLabel(serviceButton);
         if (!finalValue.toLowerCase().includes(path[path.length - 1].toLowerCase())) {
             console.log(`❌ Service selection did not stick (shows '${finalValue}')`);
             return false;
@@ -141,62 +123,6 @@ export async function selectServiceType(page, opts = {}) {
         await page.keyboard.press("Escape").catch(() => {});
         return false;
     }
-}
-
-/** Read a g-btn-select's current label, dropping the trailing material icon. */
-async function readButtonLabel(button) {
-    const raw = await button.innerText().catch(() => "");
-    return raw
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line && !/^(expand_more|expand_less)$/.test(line))
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
-/**
- * Click a row in the open service dropdown by its exact label.
- *
- * Rows live in a virtual-scroll list, so the list is paged through until the
- * label shows up. Scoping to .q-virtual-scroll__content also skips the
- * "◂ Gaming" back-header that a sub-level renders above the rows.
- */
-async function clickServiceRow(page, label) {
-    const panel = page.locator(SERVICE_PANEL).first();
-    const scroller = panel.locator(".q-virtual-scroll").first();
-    const rows = panel.locator(".q-virtual-scroll__content > .q-item");
-    const wanted = label.toLowerCase();
-
-    for (let page_ = 0; page_ < 20; page_++) {
-        const count = await rows.count();
-        for (let i = 0; i < count; i++) {
-            const row = rows.nth(i);
-            const text = await row
-                .locator(".q-item__section--main")
-                .first()
-                .innerText()
-                .catch(() => "");
-            if (text.trim().replace(/\s+/g, " ").toLowerCase() === wanted) {
-                await row.scrollIntoViewIfNeeded().catch(() => {});
-                await row.click();
-                return true;
-            }
-        }
-
-        // Not on screen yet — advance the virtual list and look again.
-        const scrolled = await scroller
-            .evaluate((el) => {
-                const before = el.scrollTop;
-                el.scrollTop += Math.max(el.clientHeight * 0.8, 100);
-                return el.scrollTop !== before;
-            })
-            .catch(() => false);
-        if (!scrolled) return false;
-        await page.waitForTimeout(300);
-    }
-
-    return false;
 }
 
 async function clickLegacyAccountsCategory(page) {
@@ -335,52 +261,19 @@ async function _selectGameBrand(page, gameName) {
     try {
         console.log(`🎮 Selecting game brand: ${gameName}`);
 
-        await page.waitForTimeout(4000);
+        // The brand field only renders once the service is set.
+        const trigger = page.locator('#brand-list button, button:has-text("Select brand")').first();
+        await trigger.waitFor({ state: "visible", timeout: 15000 });
 
-        await page.waitForSelector('button:has-text("Select brand")', {
-            timeout: 10000,
-        });
-        const selectButton = page.locator('button:has-text("Select brand")');
-        await selectButton.click();
-        await page.waitForSelector(".g-shadow.q-card", { timeout: 5000 });
-
-        const searchInput = page.locator('input[placeholder="Type to filter"]');
-        await searchInput.fill(gameName);
-        await page.waitForTimeout(6000);
-
-        let gameSelected = false;
-        const exactGameOption = page.getByText(gameName, { exact: true });
-        if ((await exactGameOption.count()) > 0) {
-            await exactGameOption.first().click();
-            gameSelected = true;
-        } else {
-            const allOptions = await page.$$(".q-item");
-            for (const option of allOptions) {
-                const optionText = await option.textContent();
-                if (
-                    optionText &&
-                    optionText.toLowerCase().includes(gameName.toLowerCase())
-                ) {
-                    await option.click();
-                    gameSelected = true;
-                    break;
-                }
-            }
-        }
-
-        if (!gameSelected) {
+        // Brand options are fetched as you type — pick() polls for the match
+        // instead of sleeping for a fixed stretch.
+        if (!(await pick(page, trigger, [gameName], { filter: true }))) {
             console.log(`❌ Could not find game: ${gameName}`);
-            await page.keyboard.press("Escape");
             return false;
         }
 
-        await page.waitForSelector(".g-shadow.q-card", {
-            state: "detached",
-            timeout: 5000,
-        });
         await page.waitForTimeout(1000);
-
-        console.log(`✅ Selected game: ${gameName}`);
+        console.log(`✅ Selected game: ${await readLabel(trigger)}`);
         return true;
     } catch (error) {
         console.error("❌ Failed to select game brand:", error.message);

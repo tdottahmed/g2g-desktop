@@ -15,23 +15,17 @@
 
 import "./env-loader.js";
 import path from "path";
-import { mkdirSync } from "fs";
 import { fileURLToPath } from "url";
-import { chromium } from "playwright";
 import { spawn }                                                      from "child_process";
 import { heartbeat, fetchPending, reportSuccess, reportFailed,
          fetchPendingDeleteAll }                                       from "./api-client.js";
-import { ensureLoggedIn, saveAuthState } from "./utils/auth.js";
+import { BASE_URL, HEADLESS, SLOW_MO, COOKIES_DIR,
+         launchAuthenticated, closeBrowser }                           from "./utils/browser.js";
 import { navigateToAccountsSection, clickContinueButton } from "./utils/sell.js";
 import { fillOfferForm, submitFormAndAddNew, submitForm } from "./utils/form-filler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const HEADLESS      = process.env.HEADLESS === "true";
-const SLOW_MO       = parseInt(process.env.SLOW_MO ?? "120", 10);
-const BASE_URL      = process.env.G2G_BASE_URL ?? "https://www.g2g.com";
-const COOKIES_DIR   = path.resolve(process.env.COOKIES_DIR ?? path.join(__dirname, "cookies"));
-mkdirSync(COOKIES_DIR, { recursive: true });
 const WATCH_INTERVAL = parseInt(process.env.WATCH_INTERVAL_SECONDS ?? "60", 10);
 // Pause between each offer posting. 0 = post back-to-back; unset/blank falls back to 5.
 const postIntervalRaw = parseInt(process.env.POST_INTERVAL_SECONDS ?? "", 10);
@@ -159,41 +153,17 @@ async function processUserGroup(userGroup) {
     console.log(`   Cookie file: ${cookieFile}`);
 
     let browser = null;
-    let context  = null;
-    let page     = null;
+    let context = null;
+    let page    = null;
 
     try {
-        browser = await chromium.launch({
-            headless: HEADLESS,
-            slowMo: SLOW_MO,
-            args: ["--start-maximized"],
-        }).catch((err) => {
-            if (err.message.includes("Executable doesn't exist")) {
-                console.error("\n❌ Playwright browser not installed.");
-                console.error("   Run this once to fix it:\n");
-                console.error("     npx playwright install chromium\n");
-                process.exit(1);
-            }
-            throw err;
-        });
-        // viewport: null lets the page fill the actual (maximized) window instead
-        // of being letterboxed into a fixed size.
-        // clipboard perms are required by the media-gallery paste fallback.
-        context = await browser.newContext({
-            viewport: null,
-            permissions: ["clipboard-read", "clipboard-write"],
-        });
-        page    = await context.newPage();
+        // Same launcher, viewport and auth path everywhere (see utils/browser.js).
+        const session = await launchAuthenticated(email, { password, baseUrl: BASE_URL });
+        browser = session.browser;
+        context = session.context;
+        page    = session.page;
 
-        // ── Auth ──
-        const loggedIn = await ensureLoggedIn(page, context, {
-            baseUrl:    BASE_URL,
-            email,
-            password,
-            cookieFile,
-        });
-
-        if (!loggedIn) {
+        if (!session.loggedIn) {
             console.error(`❌ Authentication failed for ${email}. Skipping all templates.`);
             for (const t of templates) {
                 await reportFailed(t.template_id, "Authentication failed", { email }, userId).catch(() => {});
@@ -279,14 +249,11 @@ async function processUserGroup(userGroup) {
             }
         }
 
-        // Persist any refreshed session tokens back to disk
-        if (context) await saveAuthState(context, cookieFile).catch(() => {});
     } catch (error) {
         console.error(`❌ Fatal error for user ${email}:`, error.message);
     } finally {
-        if (browser) {
-            await browser.close().catch(() => {});
-        }
+        // closeBrowser persists any refreshed session tokens before closing.
+        await closeBrowser(browser, context, cookieFile);
     }
 }
 

@@ -3,18 +3,31 @@ import { delay } from "./index.js";
 
 // ─── Cookie persistence ───────────────────────────────────────────────────────
 
+/**
+ * Persist the browser session.
+ *
+ * Never writes a signed-out state over a saved one: a failed or abandoned login
+ * leaves the context with no cookies, and overwriting with that would throw away
+ * a working session and force a manual re-login. The previous file is kept as
+ * `<file>.bak` so a bad write is always recoverable.
+ */
 export async function saveAuthState(context, authFile) {
     try {
-        await context.storageState({ path: authFile });
+        const state = await context.storageState();
+        const count = state.cookies?.length ?? 0;
+
+        if (count === 0) {
+            console.log("   ⏭️  Session is empty (signed out) — keeping the previous cookie file");
+            return false;
+        }
 
         if (fs.existsSync(authFile)) {
-            const state = JSON.parse(fs.readFileSync(authFile, "utf8"));
-            const count = state.cookies?.length ?? 0;
-            console.log(`   💾 Saved ${count} cookies → ${authFile}`);
-            return true;
+            fs.copyFileSync(authFile, `${authFile}.bak`);
         }
-        console.log("   ❌ Cookie file was not created");
-        return false;
+        fs.writeFileSync(authFile, JSON.stringify(state, null, 2));
+
+        console.log(`   💾 Saved ${count} cookies → ${authFile}`);
+        return true;
     } catch (error) {
         console.error("   ❌ Failed to save cookies:", error.message);
         return false;
@@ -59,25 +72,42 @@ export async function loadAuthState(context, authFile) {
 
 // ─── Login status check ───────────────────────────────────────────────────────
 
-export async function isLoggedIn(page, baseUrl) {
+/** Elements that only render once the SPA knows who you are. */
+const SIGNED_IN_MARKER = "#user-profile-info, .header-sell-btn, a[href='/offers/sell']";
+const SIGNED_OUT_MARKER = 'a[href*="login"], a[href*="sign-in"]';
+
+/**
+ * Check whether the restored session is still valid.
+ *
+ * g2g hydrates its header asynchronously, and for a moment after load neither
+ * the signed-in nor the signed-out markers are there — judging on one
+ * instantaneous look reports a perfectly good session as expired and kicks off
+ * a needless login. So poll until one of the two markers wins.
+ */
+export async function isLoggedIn(page, baseUrl, { timeout = 20000 } = {}) {
     try {
         await page.goto(`${baseUrl}/`, {
             waitUntil: "domcontentloaded",
-            timeout: 20000,
+            timeout: 30000,
         });
-
-        const url = page.url();
-        if (url.includes("/login") || url.includes("/sign-in")) return false;
-
-        // Login link visible → not logged in
-        if ((await page.locator('a[href*="login"], a[href*="sign-in"]').count()) > 0) {
-            return false;
-        }
-
-        return true;
     } catch {
         return false;
     }
+
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+        const url = page.url();
+        if (url.includes("/login") || url.includes("/sign-in")) return false;
+
+        if ((await page.locator(SIGNED_IN_MARKER).count().catch(() => 0)) > 0) return true;
+        if ((await page.locator(SIGNED_OUT_MARKER).count().catch(() => 0)) > 0) return false;
+
+        await delay(500);
+    }
+
+    // Neither marker ever appeared — treat as signed out so the caller can
+    // recover rather than march on with a half-loaded page.
+    return false;
 }
 
 // ─── High-level auth wrapper (used by runner.js) ──────────────────────────────
@@ -95,9 +125,13 @@ export async function isLoggedIn(page, baseUrl) {
  * @param {{ baseUrl: string, email: string, password: string, cookieFile: string }} config
  * @returns {Promise<boolean>}
  */
-export async function ensureLoggedIn(page, context, { baseUrl, email, password, cookieFile }) {
+export async function ensureLoggedIn(page, context, { baseUrl, email, password, cookieFile, preloaded = false }) {
     // ── Step 1: try existing cookies ─────────────────────────────────────────
-    const hasCookies = await loadAuthState(context, cookieFile);
+    // `preloaded` means the caller already restored the session through
+    // newContext({ storageState }) — the better route, because loadAuthState
+    // re-applies the on-disk localStorage on *every* navigation and would
+    // overwrite a token g2g refreshed mid-session, logging the run out.
+    const hasCookies = preloaded ? true : await loadAuthState(context, cookieFile);
 
     if (hasCookies) {
         process.stdout.write("   🔍 Checking session validity... ");
@@ -113,6 +147,16 @@ export async function ensureLoggedIn(page, context, { baseUrl, email, password, 
     }
 
     // ── Step 2: perform login ────────────────────────────────────────────────
+    // Headless with no password can only ever sit at the login screen until the
+    // 5-minute timeout — and repeated blank submissions invite a CAPTCHA. Say so
+    // and stop instead.
+    if (!password && process.env.HEADLESS === "true") {
+        console.error("   ❌ Session expired and no password is configured for this account.");
+        console.error("      Run the login once in a visible browser (HEADLESS=false), or set");
+        console.error(`      G2G_PASS_${email.split("@")[0].toUpperCase()} / G2G_PASSWORD.`);
+        return false;
+    }
+
     const success = await performLogin(page, { baseUrl, email, password });
 
     if (!success) {

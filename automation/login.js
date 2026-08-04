@@ -17,17 +17,8 @@
  */
 
 import "./env-loader.js";
-import path from "path";
-import { mkdirSync } from "fs";
-import { fileURLToPath } from "url";
-import { chromium } from "playwright";
-import { loadAuthState, saveAuthState, isLoggedIn } from "./utils/auth.js";
-
-const __dirname   = path.dirname(fileURLToPath(import.meta.url));
-const BASE_URL    = process.env.G2G_BASE_URL ?? "https://www.g2g.com";
-const SLOW_MO     = parseInt(process.env.SLOW_MO ?? "120", 10);
-const COOKIES_DIR = path.resolve(process.env.COOKIES_DIR ?? path.join(__dirname, "cookies"));
-mkdirSync(COOKIES_DIR, { recursive: true });
+import { saveAuthState, isLoggedIn } from "./utils/auth.js";
+import { BASE_URL, cookieFileFor, launchBrowser } from "./utils/browser.js";
 
 const args     = process.argv.slice(2);
 const emailArg = args.find((a) => a.startsWith("--email="));
@@ -38,31 +29,19 @@ if (!account) {
     process.exit(1);
 }
 
-const emailPrefix = account.split("@")[0];
-const cookieFile  = path.join(COOKIES_DIR, `${emailPrefix}.json`);
+const cookieFile = cookieFileFor(account);
 
 async function main() {
     console.log("🔑 G2G Manual Login");
     console.log(`   Account : ${account}`);
     console.log(`   Cookies : ${cookieFile}`);
 
-    const browser = await chromium.launch({
+    // Same launcher as every other script, but always visible so the user can
+    // complete OTP / CAPTCHA. The saved session is restored at context creation.
+    const { browser, context, page, restored } = await launchBrowser({
         headless: false,
-        slowMo: SLOW_MO,
-        args: ["--start-maximized"],
-    }).catch((err) => {
-        if (err.message.includes("Executable doesn't exist")) {
-            console.error("\n❌ Playwright browser not installed. Run:\n");
-            console.error("     npx playwright install chromium\n");
-            process.exit(1);
-        }
-        throw err;
+        storageState: cookieFile,
     });
-
-    // viewport: null lets the page fill the actual (maximized) window instead
-    // of being locked to a fixed content size.
-    const context = await browser.newContext({ viewport: null });
-    const page    = await context.newPage();
 
     let shuttingDown = false;
     const shutdown = async () => {
@@ -76,10 +55,9 @@ async function main() {
     process.on("SIGTERM", shutdown);      // dashboard "Stop" button
     process.on("SIGINT", shutdown);       // Ctrl+C when run standalone
 
-    const hasCookies = await loadAuthState(context, cookieFile);
-    if (hasCookies) console.log("   🍪 Loaded saved cookies — checking session...");
+    if (restored) console.log("   🍪 Restored saved session — checking validity...");
 
-    let loggedIn = hasCookies && (await isLoggedIn(page, BASE_URL));
+    let loggedIn = restored && (await isLoggedIn(page, BASE_URL));
 
     if (loggedIn) {
         console.log("   ✅ Session is valid — you're logged in.\n");
