@@ -1,6 +1,18 @@
 import { humanDelay } from "./index.js";
 import { GAME_BRANDS } from "../templates/games.js";
 
+// ─── "Type of service" selection (new g2g UI, 2026-08) ───────────────────────
+// The sell page now opens with two cards ("Digital Products" / "Rent Time
+// Services"). Picking a card reveals a #service-list dropdown whose rows drill
+// down one level (Gaming ▸ Game Accounts). Only after that does the familiar
+// #brand-list ("Select brand") field appear.
+const SERVICE_CATEGORY = "Digital Products";
+const SERVICE_PATH = ["Gaming", "Game Accounts"];
+
+// The dropdown panel renders inside #service-list, not as a detached menu, so
+// everything is scoped to that id — #brand-list uses the very same classes.
+const SERVICE_PANEL = "#service-list .g-shadow.q-card";
+
 export async function navigateToSellOffers(page) {
     try {
         console.log("🌐 Navigating to sell offers page...");
@@ -14,12 +26,182 @@ export async function navigateToSellOffers(page) {
     }
 }
 
+/**
+ * Pick the offer category on the sell page.
+ *
+ * Tries the current UI first ("Type of service" cards + drill-down dropdown) and
+ * falls back to the legacy ".g-nav-btn Accounts" layout if that isn't present.
+ */
 export async function clickAccountsCategory(page) {
+    // Expand viewport for headless mode. Throws when the context was created
+    // with `viewport: null` (maximized window) — harmless, so ignore it.
+    await page
+        .setViewportSize({ width: 1600, height: 900 })
+        .catch(() => {});
+
+    const hasNewUi = await page
+        .waitForSelector(`${serviceCardSelector(SERVICE_CATEGORY)}, #service-list`, {
+            timeout: 15000,
+            state: "attached",
+        })
+        .then(() => true)
+        .catch(() => false);
+
+    if (hasNewUi) {
+        return selectServiceType(page);
+    }
+
+    console.log("ℹ️ 'Type of service' cards not found — trying legacy layout");
+    return clickLegacyAccountsCategory(page);
+}
+
+/** CSS for a "Type of service" card, matched on its bold label. */
+function serviceCardSelector(label) {
+    return `div.cursor-pointer:has(> div:text-is("${label}"))`;
+}
+
+/**
+ * Select the service category card and drill through the sub-service dropdown.
+ *
+ * @param {import('playwright').Page} page
+ * @param {{category?: string, path?: string[]}} [opts]
+ *        category — top card, e.g. 'Digital Products'
+ *        path     — dropdown rows to click in order, e.g. ['Gaming', 'Game Accounts']
+ */
+export async function selectServiceType(page, opts = {}) {
+    const category = opts.category ?? SERVICE_CATEGORY;
+    const path = opts.path ?? SERVICE_PATH;
+    const expected = path.join(" / ");
+
+    try {
+        console.log(`🖱️ Selecting service: ${category} → ${expected}`);
+
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(500);
+
+        // ── Step 1: the category card ────────────────────────────────────────
+        const card = page.locator(serviceCardSelector(category)).first();
+        await card.waitFor({ state: "visible", timeout: 10000 });
+
+        const alreadySelected = await card
+            .evaluate((el) => el.classList.contains("g-border-selected"))
+            .catch(() => false);
+
+        if (alreadySelected) {
+            console.log(`✅ '${category}' already selected`);
+        } else {
+            await card.scrollIntoViewIfNeeded();
+            await card.click();
+            await page.waitForTimeout(1000);
+            console.log(`✅ Selected category: ${category}`);
+        }
+
+        // ── Step 2: the sub-service dropdown ─────────────────────────────────
+        const serviceButton = page.locator("#service-list button").first();
+        await serviceButton.waitFor({ state: "visible", timeout: 10000 });
+
+        const currentValue = await readButtonLabel(serviceButton);
+        if (currentValue.toLowerCase() === expected.toLowerCase()) {
+            console.log(`✅ Service already set to '${expected}'`);
+            return true;
+        }
+
+        await serviceButton.click();
+        await page.waitForSelector(SERVICE_PANEL, { timeout: 10000 });
+        await page.waitForTimeout(500);
+
+        // ── Step 3: walk the drill-down levels ───────────────────────────────
+        for (const label of path) {
+            const clicked = await clickServiceRow(page, label);
+            if (!clicked) {
+                console.log(`❌ Could not find service option: ${label}`);
+                await page.keyboard.press("Escape").catch(() => {});
+                return false;
+            }
+            console.log(`   ↳ ${label}`);
+            await page.waitForTimeout(800);
+        }
+
+        // The panel closes once a leaf row is picked.
+        await page
+            .waitForSelector(SERVICE_PANEL, { state: "detached", timeout: 5000 })
+            .catch(() => {});
+        await page.waitForTimeout(1000);
+
+        const finalValue = await readButtonLabel(serviceButton);
+        if (!finalValue.toLowerCase().includes(path[path.length - 1].toLowerCase())) {
+            console.log(`❌ Service selection did not stick (shows '${finalValue}')`);
+            return false;
+        }
+
+        console.log(`✅ Service selected: ${finalValue}`);
+        return true;
+    } catch (error) {
+        console.error("❌ Failed to select service type:", error.message);
+        await page.keyboard.press("Escape").catch(() => {});
+        return false;
+    }
+}
+
+/** Read a g-btn-select's current label, dropping the trailing material icon. */
+async function readButtonLabel(button) {
+    const raw = await button.innerText().catch(() => "");
+    return raw
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line && !/^(expand_more|expand_less)$/.test(line))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+/**
+ * Click a row in the open service dropdown by its exact label.
+ *
+ * Rows live in a virtual-scroll list, so the list is paged through until the
+ * label shows up. Scoping to .q-virtual-scroll__content also skips the
+ * "◂ Gaming" back-header that a sub-level renders above the rows.
+ */
+async function clickServiceRow(page, label) {
+    const panel = page.locator(SERVICE_PANEL).first();
+    const scroller = panel.locator(".q-virtual-scroll").first();
+    const rows = panel.locator(".q-virtual-scroll__content > .q-item");
+    const wanted = label.toLowerCase();
+
+    for (let page_ = 0; page_ < 20; page_++) {
+        const count = await rows.count();
+        for (let i = 0; i < count; i++) {
+            const row = rows.nth(i);
+            const text = await row
+                .locator(".q-item__section--main")
+                .first()
+                .innerText()
+                .catch(() => "");
+            if (text.trim().replace(/\s+/g, " ").toLowerCase() === wanted) {
+                await row.scrollIntoViewIfNeeded().catch(() => {});
+                await row.click();
+                return true;
+            }
+        }
+
+        // Not on screen yet — advance the virtual list and look again.
+        const scrolled = await scroller
+            .evaluate((el) => {
+                const before = el.scrollTop;
+                el.scrollTop += Math.max(el.clientHeight * 0.8, 100);
+                return el.scrollTop !== before;
+            })
+            .catch(() => false);
+        if (!scrolled) return false;
+        await page.waitForTimeout(300);
+    }
+
+    return false;
+}
+
+async function clickLegacyAccountsCategory(page) {
     try {
         console.log("🖱️ Clicking on Accounts category...");
-
-        // Expand viewport for headless mode
-        await page.setViewportSize({ width: 1600, height: 900 });
 
         // Wait for navigation buttons to appear
         await page.waitForSelector(".g-nav-btn, .g-card-no-deco", {
@@ -95,7 +277,7 @@ export async function clickAccountsCategory(page) {
     }
 }
 
-export async function handleProtectAccountPopup(page) {
+export async function handleProtectAccountPopup(page, { timeout = 5000 } = {}) {
     try {
         console.log("🔍 Checking for 'Protect Your Account' popup...");
 
@@ -104,7 +286,7 @@ export async function handleProtectAccountPopup(page) {
         const popupSelector = '.q-card:has-text("Protect Your Account")';
         const popupExists = await page
             .waitForSelector(popupSelector, {
-                timeout: 5000,
+                timeout,
                 state: "attached",
             })
             .catch(() => false);
@@ -235,10 +417,14 @@ export async function navigateToAccountsSection(page, game = "clash_of_clans") {
     const navSuccess = await navigateToSellOffers(page);
     if (!navSuccess) return false;
 
+    // The popup can land on page load and swallow clicks on the service cards,
+    // so clear it first (short probe) and again afterwards for the legacy flow.
+    await handleProtectAccountPopup(page, { timeout: 2000 });
+
     const clickSuccess = await clickAccountsCategory(page);
     if (!clickSuccess) return false;
 
-    const popupHandled = await handleProtectAccountPopup(page);
+    const popupHandled = await handleProtectAccountPopup(page, { timeout: 2000 });
     if (!popupHandled) return false;
 
     const gameSelected = await selectGameBrand(page, game);

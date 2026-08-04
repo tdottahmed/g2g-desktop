@@ -5,6 +5,7 @@
 
 import { GAME_FIELD_SPECS } from "../templates/games.js";
 import { humanDelay } from "./index.js";
+import { navigateToAccountsSection } from "./sell.js";
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -32,8 +33,14 @@ export async function fillOfferForm(page, template) {
     console.log(`✅ Form filled: "${template.Title}"`);
 }
 
-/** Submit and click 'Add new offer' → 'Continue' to open a blank form for the next offer. */
-export async function submitFormAndAddNew(page) {
+/**
+ * Submit and click 'Add new offer' → 'Continue' to open a blank form for the next offer.
+ *
+ * @param {import('playwright').Page} page
+ * @param {{game?: string}} [opts] game slug — used to re-pick service + brand if
+ *        'Add new offer' drops us on a blank sell page instead of a pre-filled one.
+ */
+export async function submitFormAndAddNew(page, opts = {}) {
     console.log("🚀 Submitting form...");
     await submitForm(page);
 
@@ -53,7 +60,25 @@ export async function submitFormAndAddNew(page) {
         await addNewOfferBtn.click();
         console.log("✅ Clicked 'Add new offer'");
 
-        await page.waitForSelector('a:has-text("Continue")', { timeout: 20000 });
+        // Normally the sell page comes back with service + brand still filled in,
+        // so Continue is right there. If it isn't (blank "Type of service" cards),
+        // walk the selection again for this game.
+        const continueReady = await page
+            .waitForSelector('a:has-text("Continue")', { timeout: 20000 })
+            .then(() => true)
+            .catch(() => false);
+
+        if (!continueReady) {
+            if (!opts.game) {
+                console.log("❌ Continue not found and no game given to re-select");
+                return false;
+            }
+            console.log("⚠️  Sell page came back blank — re-selecting service and brand");
+            const reselected = await navigateToAccountsSection(page, opts.game);
+            if (!reselected) return false;
+            await page.waitForSelector('a:has-text("Continue")', { timeout: 20000 });
+        }
+
         await page.locator('a:has-text("Continue")').click();
         console.log("✅ Clicked Continue for next offer");
         return true;

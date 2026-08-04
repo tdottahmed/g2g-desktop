@@ -245,7 +245,7 @@ async function processUserGroup(userGroup) {
                     await fillOfferForm(page, template);
 
                     if (!isLast) {
-                        const ok = await submitFormAndAddNew(page);
+                        const ok = await submitFormAndAddNew(page, { game });
                         if (!ok) {
                             await reportFailed(template.template_id, "submitFormAndAddNew failed", {
                                 template_title: template.Title,
