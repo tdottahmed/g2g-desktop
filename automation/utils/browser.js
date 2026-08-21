@@ -16,7 +16,7 @@ import path from "path";
 import { existsSync, mkdirSync } from "fs";
 import { fileURLToPath } from "url";
 import { chromium } from "playwright";
-import { ensureLoggedIn, saveAuthState } from "./auth.js";
+import { ensureLoggedIn, saveAuthState, SIGNED_IN_MARKER } from "./auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,9 +49,6 @@ export const HEADLESS_WINDOW = { width: 1920, height: 1080 };
  * protected route too early lands on the login screen.
  */
 export const SETTLE_MS = parseInt(process.env.PAGE_SETTLE_SECONDS ?? "5", 10) * 1000;
-
-/** Markers that only render for a signed-in user. */
-const SIGNED_IN_MARKER = "#user-profile-info, .header-sell-btn, a[href='/offers/sell']";
 
 /**
  * Launch a browser + context + page with the shared settings.

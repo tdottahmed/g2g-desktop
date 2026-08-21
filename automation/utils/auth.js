@@ -73,16 +73,81 @@ export async function loadAuthState(context, authFile) {
 // ─── Login status check ───────────────────────────────────────────────────────
 
 /** Elements that only render once the SPA knows who you are. */
-const SIGNED_IN_MARKER = "#user-profile-info, .header-sell-btn, a[href='/offers/sell']";
-const SIGNED_OUT_MARKER = 'a[href*="login"], a[href*="sign-in"]';
+export const SIGNED_IN_MARKER = "#user-profile-info, .header-sell-btn, a[href='/offers/sell']";
+
+/** Where g2g keeps the session token the SPA authenticates with. */
+const TOKEN_KEY = "accessToken";
+
+/** Grace period before a missing token is taken as proof of being signed out. */
+const HYDRATE_GRACE_MS = 4000;
+
+/** The anonymous "Login / signup" header link, server-rendered into every page. */
+const LOGIN_LINK = 'a[href*="/login"], a[href*="/sign-in"]';
+
+/** Read the SPA's session token; "" when the page has none (or denies access). */
+async function readAccessToken(page) {
+    return await page
+        .evaluate((key) => {
+            try {
+                return window.localStorage.getItem(key) || "";
+            } catch {
+                return "";
+            }
+        }, TOKEN_KEY)
+        .catch(() => "");
+}
 
 /**
- * Check whether the restored session is still valid.
+ * Decide whether the page currently open is a signed-in one. Never navigates —
+ * callers may be sitting on a half-completed login the user is still typing in.
  *
- * g2g hydrates its header asynchronously, and for a moment after load neither
- * the signed-in nor the signed-out markers are there — judging on one
- * instantaneous look reports a perfectly good session as expired and kicks off
- * a needless login. So poll until one of the two markers wins.
+ * g2g server-renders its anonymous header — "Login / signup", `href=".../login"`
+ * — into *every* response and only swaps in the user menu once the SPA has
+ * bootstrapped its token client-side. That link is therefore present at
+ * domcontentloaded for signed-in and signed-out visitors alike, and the old
+ * check, which read it as proof of being signed out, declared every session
+ * expired on its first poll ~70 ms in.
+ *
+ * So it is judged the other way round, on two signals that only a real session
+ * produces: a signed-in-only element, or the anonymous link *disappearing*
+ * while a token sits in storage (hydration swapping the header out). The
+ * fast negative stays the token — nothing in storage, nothing to hydrate from.
+ */
+export async function isSignedInHere(page, { timeout = 20000 } = {}) {
+    const deadline = Date.now() + timeout;
+    const graceUntil = Date.now() + HYDRATE_GRACE_MS;
+    let swapped = 0; // consecutive polls with the anonymous link gone
+
+    while (Date.now() < deadline) {
+        const url = page.url();
+        if (url.includes("/login") || url.includes("/sign-in")) return false;
+
+        if ((await page.locator(SIGNED_IN_MARKER).count().catch(() => 0)) > 0) return true;
+
+        const token = await readAccessToken(page);
+
+        // No token once the app has had a moment to write one → signed out.
+        if (!token) {
+            if (Date.now() > graceUntil) return false;
+            swapped = 0;
+        } else if ((await page.locator(LOGIN_LINK).count().catch(() => 1)) === 0) {
+            // Header hydrated away the anonymous link and we hold a token.
+            // Confirmed over consecutive polls so a mid-render gap can't pass.
+            if (++swapped >= 3) return true;
+        } else {
+            swapped = 0;
+        }
+
+        await delay(500);
+    }
+
+    // A token that never hydrates into a signed-in header is a dead token.
+    return false;
+}
+
+/**
+ * Check whether the restored session is still valid. Loads the home page first,
+ * so only call this when navigating away from the current page is safe.
  */
 export async function isLoggedIn(page, baseUrl, { timeout = 20000 } = {}) {
     try {
@@ -94,20 +159,21 @@ export async function isLoggedIn(page, baseUrl, { timeout = 20000 } = {}) {
         return false;
     }
 
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline) {
-        const url = page.url();
-        if (url.includes("/login") || url.includes("/sign-in")) return false;
+    return await isSignedInHere(page, { timeout });
+}
 
-        if ((await page.locator(SIGNED_IN_MARKER).count().catch(() => 0)) > 0) return true;
-        if ((await page.locator(SIGNED_OUT_MARKER).count().catch(() => 0)) > 0) return false;
-
-        await delay(500);
-    }
-
-    // Neither marker ever appeared — treat as signed out so the caller can
-    // recover rather than march on with a half-loaded page.
-    return false;
+/** Drop the dead session token so a stale one can't be mistaken for a fresh login. */
+async function clearSessionStorage(page) {
+    await page
+        .evaluate(() => {
+            try {
+                window.localStorage.clear();
+                window.sessionStorage.clear();
+            } catch {
+                /* origin not accessible — nothing to clear */
+            }
+        })
+        .catch(() => {});
 }
 
 // ─── High-level auth wrapper (used by runner.js) ──────────────────────────────
@@ -142,6 +208,7 @@ export async function ensureLoggedIn(page, context, { baseUrl, email, password, 
         }
         console.log("⚠️  Expired or invalid");
         await context.clearCookies();
+        await clearSessionStorage(page);
     } else {
         console.log("   ℹ️  No cookie file — fresh login needed");
     }
@@ -215,7 +282,7 @@ async function performLogin(page, { baseUrl, email, password }) {
     }
 
     // Wait for the user to fully complete login (OTP, CAPTCHA, etc.)
-    return await waitForLoginSuccess(page, baseUrl);
+    return await waitForLoginSuccess(page);
 }
 
 async function fillCredentials(page, email, password) {
@@ -255,7 +322,7 @@ async function fillCredentials(page, email, password) {
     }
 }
 
-async function waitForLoginSuccess(page, baseUrl) {
+async function waitForLoginSuccess(page) {
     const TIMEOUT_MS  = 5 * 60 * 1000; // 5 minutes
     const CHECK_EVERY = 2000;           // poll every 2 s
     const REMIND_EVERY = 30000;         // console reminder every 30 s
@@ -275,11 +342,24 @@ async function waitForLoginSuccess(page, baseUrl) {
         const url = page.url();
 
         // ── Success: left the login page ──────────────────────────────────
+        // Judged on the page the user is actually on. The old check called
+        // isLoggedIn(), which reloads the home page — every two seconds, that
+        // yanks the browser out from under whoever is still typing their OTP
+        // and can interrupt the token handshake the code submission kicked off.
         if (!url.includes("/login") && !url.includes("/sign-in")) {
-            const loggedIn = await isLoggedIn(page, baseUrl).catch(() => false);
-            if (loggedIn) {
+            const signedIn = (await page.locator(SIGNED_IN_MARKER).count().catch(() => 0)) > 0;
+            if (signedIn) {
                 console.log("   ✅ Login successful!\n");
                 return true;
+            }
+
+            // Redirected off the login page with a token in hand: the code went
+            // through and only the header is lagging. Give hydration a moment.
+            if (await readAccessToken(page)) {
+                if (await isSignedInHere(page, { timeout: 15000 })) {
+                    console.log("   ✅ Login successful!\n");
+                    return true;
+                }
             }
         }
 

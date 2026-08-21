@@ -17,7 +17,7 @@
  */
 
 import "./env-loader.js";
-import { saveAuthState, isLoggedIn } from "./utils/auth.js";
+import { saveAuthState, isLoggedIn, isSignedInHere } from "./utils/auth.js";
 import { BASE_URL, cookieFileFor, launchBrowser } from "./utils/browser.js";
 
 const args     = process.argv.slice(2);
@@ -73,7 +73,9 @@ async function main() {
         if (!loggedIn) {
             const url = page.url();
             if (!url.includes("/login") && !url.includes("/sign-in")) {
-                const nowLoggedIn = await isLoggedIn(page, BASE_URL).catch(() => false);
+                // Checked in place: reloading here would wipe an OTP form
+                // the user is still filling in.
+                const nowLoggedIn = await isSignedInHere(page, { timeout: 3000 }).catch(() => false);
                 if (nowLoggedIn) {
                     loggedIn = true;
                     console.log("   ✅ Login detected — saving session...");
