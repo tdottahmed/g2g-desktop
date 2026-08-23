@@ -1,6 +1,6 @@
 import { humanDelay } from "./index.js";
 import { GAME_BRANDS } from "../templates/games.js";
-import { pick, readLabel } from "./g-select.js";
+import { pick, readLabel, waitForLabel, closePanel } from "./g-select.js";
 
 // ─── "Type of service" selection (new g2g UI, 2026-08) ───────────────────────
 // The sell page now opens with two cards ("Digital Products" / "Rent Time
@@ -108,13 +108,15 @@ export async function selectServiceType(page, opts = {}) {
             console.log(`❌ Could not walk the service path: ${expected}`);
             return false;
         }
-        await page.waitForTimeout(1000);
 
-        const finalValue = await readLabel(serviceButton);
-        if (!finalValue.toLowerCase().includes(path[path.length - 1].toLowerCase())) {
-            console.log(`❌ Service selection did not stick (shows '${finalValue}')`);
+        // Move on as soon as the button shows the pick, instead of sleeping.
+        const leaf = path[path.length - 1];
+        if (!(await waitForLabel(page, serviceButton, leaf, { timeout: 15000 }))) {
+            const shown = await readLabel(serviceButton);
+            console.log(`❌ Service selection did not stick (shows '${shown}')`);
             return false;
         }
+        const finalValue = await readLabel(serviceButton);
 
         console.log(`✅ Service selected: ${finalValue}`);
         return true;
@@ -257,24 +259,43 @@ export async function selectGameBrand(page, game = "clash_of_clans") {
     return _selectGameBrand(page, gameName);
 }
 
-async function _selectGameBrand(page, gameName) {
+async function _selectGameBrand(page, gameName, { attempts = 3 } = {}) {
     try {
         console.log(`🎮 Selecting game brand: ${gameName}`);
 
-        // The brand field only renders once the service is set.
+        // The brand field only renders once the service is set — on a slow line
+        // that can take a while, so give it room.
         const trigger = page.locator('#brand-list button, button:has-text("Select brand")').first();
-        await trigger.waitFor({ state: "visible", timeout: 15000 });
+        await trigger.waitFor({ state: "visible", timeout: 30000 });
 
-        // Brand options are fetched as you type — pick() polls for the match
-        // instead of sleeping for a fixed stretch.
-        if (!(await pick(page, trigger, [gameName], { filter: true }))) {
-            console.log(`❌ Could not find game: ${gameName}`);
-            return false;
+        // Already set (e.g. a retried run reusing the page)? Nothing to do.
+        if (await matchesGame(trigger, gameName)) {
+            console.log(`✅ Game already selected: ${await readLabel(trigger)}`);
+            return true;
         }
 
-        await page.waitForTimeout(1000);
-        console.log(`✅ Selected game: ${await readLabel(trigger)}`);
-        return true;
+        // Brand options are fetched as you type — pick() waits for the search
+        // results to load and settle rather than sleeping a fixed stretch.
+        // A dropped request on a slow connection still happens, so retry the
+        // whole open→type→pick cycle before calling it a miss.
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+            const picked = await pick(page, trigger, [gameName], { filter: true });
+
+            // The click is only real once the button shows the game.
+            if (picked && (await waitForLabel(page, trigger, gameName, { timeout: 15000 }))) {
+                console.log(`✅ Selected game: ${await readLabel(trigger)}`);
+                return true;
+            }
+
+            await closePanel(page, trigger);
+            if (attempt < attempts) {
+                console.log(`⚠️ Game list not ready (attempt ${attempt}/${attempts}) — retrying: ${gameName}`);
+                await page.waitForTimeout(1500);
+            }
+        }
+
+        console.log(`❌ Could not find game: ${gameName}`);
+        return false;
     } catch (error) {
         console.error("❌ Failed to select game brand:", error.message);
         await page.keyboard.press("Escape").catch(() => {});
@@ -282,14 +303,22 @@ async function _selectGameBrand(page, gameName) {
     }
 }
 
+/** True when the brand button already shows the wanted game. */
+async function matchesGame(trigger, gameName) {
+    const label = (await readLabel(trigger).catch(() => "")).toLowerCase();
+    const wanted = gameName.toLowerCase();
+    return Boolean(label) && (label.includes(wanted) || wanted.includes(label));
+}
+
 export async function clickContinueButton(page) {
     try {
         console.log("➡️ Clicking Continue button...");
 
-        await page.waitForSelector('a:has-text("Continue")', {
-            timeout: 5000,
-        });
-        const continueButton = page.locator('a:has-text("Continue")');
+        // The button renders with the form — on a slow line that lags behind
+        // the game pick, so wait for it to be clickable rather than failing fast.
+        const continueButton = page.locator('a:has-text("Continue")').first();
+        await continueButton.waitFor({ state: "visible", timeout: 20000 });
+        await continueButton.scrollIntoViewIfNeeded().catch(() => {});
         await continueButton.click();
 
         console.log("✅ Continue button clicked successfully");

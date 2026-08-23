@@ -178,7 +178,13 @@ async function processUserGroup(userGroup) {
         for (const [game, gameTemplates] of gameEntries) {
             console.log(`\n🎮 Game: ${game} (${gameTemplates.length} template(s))`);
 
-            const navSuccess = await navigateToAccountsSection(page, game);
+            // A slow page/connection can leave the game list unloaded — one
+            // clean reload usually gets it, so retry before writing the batch off.
+            let navSuccess = await navigateToAccountsSection(page, game);
+            if (!navSuccess) {
+                console.log(`   🔁 Retrying navigation for ${game}...`);
+                navSuccess = await navigateToAccountsSection(page, game);
+            }
             if (!navSuccess) {
                 console.error(`❌ Failed to navigate to Accounts section for ${game}`);
                 for (const t of gameTemplates) {
