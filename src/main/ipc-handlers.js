@@ -6,6 +6,13 @@ const notify        = require('./notifications');
 const setup         = require('./setup');
 const updater       = require('./updater');
 
+// Imunify360 bot-protection on the host 403s requests carrying Node's default
+// User-Agent, so API calls present as a regular browser.
+const BROWSER_HEADERS = {
+    'User-Agent':      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    'Accept-Language': 'en-US,en;q=0.9',
+};
+
 // ── Log-parsing state (per run cycle) ────────────────────────────────────────
 
 let runSuccess = 0;
@@ -82,7 +89,7 @@ function registerIpcHandlers(getWindow) {
         try {
             const url = `${cfg.LARAVEL_API_URL.replace(/\/$/, '')}/api/automation/heartbeat`;
             const res = await fetch(url, {
-                headers: { 'X-Api-Key': cfg.API_KEY, Accept: 'application/json' },
+                headers: { ...BROWSER_HEADERS, 'X-Api-Key': cfg.API_KEY, Accept: 'application/json' },
                 signal: AbortSignal.timeout(8000),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -149,7 +156,7 @@ function registerIpcHandlers(getWindow) {
         try {
             const url = `${cfg.LARAVEL_API_URL.replace(/\/$/, '')}/api/automation/user-accounts`;
             const res = await fetch(url, {
-                headers: { 'X-Api-Key': cfg.API_KEY, Accept: 'application/json' },
+                headers: { ...BROWSER_HEADERS, 'X-Api-Key': cfg.API_KEY, Accept: 'application/json' },
                 signal: AbortSignal.timeout(8000),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);

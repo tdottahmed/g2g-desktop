@@ -26,8 +26,9 @@ export async function navigateToSellOffers(page) {
 /**
  * Pick the offer category on the sell page.
  *
- * Tries the current UI first ("Type of service" cards + drill-down dropdown) and
- * falls back to the legacy ".g-nav-btn Accounts" layout if that isn't present.
+ * Handles the Svelte "What are you offering?" pre-step ("Digital Products"
+ * card button), then delegates to the "Type of service" drill-down dropdown or
+ * falls back to the legacy ".g-nav-btn Accounts" layout.
  */
 export async function clickAccountsCategory(page) {
     // Expand viewport for headless mode. Throws when the context was created
@@ -36,15 +37,32 @@ export async function clickAccountsCategory(page) {
         .setViewportSize({ width: 1600, height: 900 })
         .catch(() => {});
 
-    const hasNewUi = await page
-        .waitForSelector(`${serviceCardSelector(SERVICE_CATEGORY)}, #service-list`, {
-            timeout: 15000,
-            state: "attached",
-        })
-        .then(() => true)
+    await page
+        .waitForSelector(
+            `${offeringCardSelector(SERVICE_CATEGORY)}, ${serviceCardSelector(SERVICE_CATEGORY)}, #service-list`,
+            {
+                timeout: 15000,
+                state: "attached",
+            }
+        )
         .catch(() => false);
 
-    if (hasNewUi) {
+    if ((await page.locator(offeringCardSelector(SERVICE_CATEGORY)).count()) > 0) {
+        const selected = await selectOfferingCard(page, SERVICE_CATEGORY);
+        if (!selected) return false;
+
+        await page
+            .waitForSelector(
+                `${serviceCardSelector(SERVICE_CATEGORY)}, #service-list, .g-nav-btn, .g-card-no-deco`,
+                {
+                    timeout: 15000,
+                    state: "attached",
+                }
+            )
+            .catch(() => false);
+    }
+
+    if ((await page.locator(`${serviceCardSelector(SERVICE_CATEGORY)}, #service-list`).count()) > 0) {
         return selectServiceType(page);
     }
 
@@ -52,9 +70,46 @@ export async function clickAccountsCategory(page) {
     return clickLegacyAccountsCategory(page);
 }
 
+/** CSS for the "What are you offering?" card button (new g2g Svelte UI). */
+function offeringCardSelector(label) {
+    const scope = 'section:has(h1:has-text("What are you offering?"))';
+    return `${scope} button[aria-label="${label}"], ${scope} button:has(span:text-is("${label}"))`;
+}
+
 /** CSS for a "Type of service" card, matched on its bold label. */
 function serviceCardSelector(label) {
     return `div.cursor-pointer:has(> div:text-is("${label}"))`;
+}
+
+/**
+ * Click the "What are you offering?" card button on the new Svelte pre-step.
+ *
+ * @param {import('playwright').Page} page
+ * @param {string} [category]
+ */
+export async function selectOfferingCard(page, category = SERVICE_CATEGORY) {
+    try {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(300);
+
+        const card = page.locator(offeringCardSelector(category)).first();
+        await card.waitFor({ state: "visible", timeout: 10000 });
+
+        const ariaPressed = await card.getAttribute("aria-pressed").catch(() => null);
+        if (ariaPressed === "true") {
+            console.log(`✅ Offering '${category}' already selected`);
+            return true;
+        }
+
+        await card.scrollIntoViewIfNeeded();
+        await card.click();
+        console.log(`✅ Selected offering: ${category}`);
+        await page.waitForTimeout(500);
+        return true;
+    } catch (error) {
+        console.error(`❌ Failed to select offering '${category}':`, error.message);
+        return false;
+    }
 }
 
 /**
@@ -77,25 +132,39 @@ export async function selectServiceType(page, opts = {}) {
         await page.waitForTimeout(500);
 
         // ── Step 1: the category card ────────────────────────────────────────
-        const card = page.locator(serviceCardSelector(category)).first();
-        await card.waitFor({ state: "visible", timeout: 10000 });
+        const offeringCard = page.locator(offeringCardSelector(category)).first();
+        const legacyServiceCard = page.locator(serviceCardSelector(category)).first();
+        const serviceList = page.locator("#service-list").first();
 
-        const alreadySelected = await card
-            .evaluate((el) => el.classList.contains("g-border-selected"))
-            .catch(() => false);
+        if (await offeringCard.isVisible().catch(() => false)) {
+            const ok = await selectOfferingCard(page, category);
+            if (!ok) return false;
+        } else if (await legacyServiceCard.isVisible().catch(() => false)) {
+            const alreadySelected = await legacyServiceCard
+                .evaluate((el) => el.classList.contains("g-border-selected"))
+                .catch(() => false);
 
-        if (alreadySelected) {
-            console.log(`✅ '${category}' already selected`);
+            if (alreadySelected) {
+                console.log(`✅ '${category}' already selected`);
+            } else {
+                await legacyServiceCard.scrollIntoViewIfNeeded();
+                await legacyServiceCard.click();
+                await page.waitForTimeout(1000);
+                console.log(`✅ Selected category: ${category}`);
+            }
+        } else if (await serviceList.isVisible().catch(() => false)) {
+            // Clicking the Svelte offering card navigated directly to #service-list.
         } else {
-            await card.scrollIntoViewIfNeeded();
-            await card.click();
+            await legacyServiceCard.waitFor({ state: "visible", timeout: 10000 });
+            await legacyServiceCard.scrollIntoViewIfNeeded();
+            await legacyServiceCard.click();
             await page.waitForTimeout(1000);
             console.log(`✅ Selected category: ${category}`);
         }
 
         // ── Step 2: the sub-service dropdown ─────────────────────────────────
         const serviceButton = page.locator("#service-list button").first();
-        await serviceButton.waitFor({ state: "visible", timeout: 10000 });
+        await serviceButton.waitFor({ state: "visible", timeout: 15000 });
 
         const currentValue = await readLabel(serviceButton);
         if (currentValue.toLowerCase() === expected.toLowerCase()) {

@@ -12,11 +12,19 @@ if (!BASE_URL || !API_KEY) {
     );
 }
 
+// Imunify360 bot-protection on the host 403s requests carrying Node's default
+// "node" User-Agent, so present as a regular browser.
+const BROWSER_HEADERS = {
+    "User-Agent":      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+};
+
 async function request(method, path, body = null) {
     const url  = `${BASE_URL}/api${path}`;
     const opts = {
         method,
         headers: {
+            ...BROWSER_HEADERS,
             "Content-Type": "application/json",
             "Accept":        "application/json",
             "X-Api-Key":     API_KEY,
